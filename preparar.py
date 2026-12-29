@@ -142,42 +142,59 @@ def hacer_mapa(pbf):
         raise RuntimeError(f'El mapa ha fallado ({r.returncode})\n' + final('mapa'))
 
 
-def comprobar(carpeta):
-    """Que lo preparado sirva, antes de sustituir a lo que ya funcionaba."""
-    with open(carpeta + '/mapa.pmtiles', 'rb') as f:
-        if f.read(8) != b'PMTiles\x03':
-            raise RuntimeError('El mapa preparado no es válido')
-    for n in ('mapa.pmtiles', 'rutas.tar'):
-        if os.path.getsize(f'{carpeta}/{n}') < MINIMO[n]:
-            raise RuntimeError(f'{n} sale mucho más pequeño de lo normal')
-    r = subprocess.run([sys.executable, AQUI + '/probar_rutas.py', carpeta + '/rutas.tar'], capture_output=True, text=True)
-    if r.returncode:
-        raise RuntimeError('Las rutas preparadas no salen bien\n' + r.stderr[-2000:])
+def comprobar(n):
+    """Que lo preparado sirva, antes de publicarlo."""
+    p = f'{AQUI}/trabajo/{n}'
+    if os.path.getsize(p) < MINIMO[n]:
+        raise RuntimeError(f'{n} sale mucho más pequeño de lo normal: {os.path.getsize(p)}')
+    if n == 'mapa.pmtiles':
+        with open(p, 'rb') as f:
+            if f.read(8) != b'PMTiles\x03':
+                raise RuntimeError('El mapa preparado no es válido')
+    else:
+        r = subprocess.run([sys.executable, AQUI + '/probar_rutas.py', p], capture_output=True, text=True)
+        print(r.stdout, flush=True)
+        if r.returncode:
+            raise RuntimeError('Las rutas preparadas no salen bien\n' + r.stderr[-2000:])
 
 
-def preparar(paso):
+def paso(p, antes=['']):
+    if p.split(':')[0] != antes[0]:
+        antes[0] = p.split(':')[0]
+        print(datetime.datetime.now().strftime('%H:%M:%S'), antes[0], f"(libres {shutil.disk_usage(AQUI).free / 1e9:.0f} GB)", flush=True)
+
+
+def preparar(que):
+    """'mapa' o 'rutas': deja el resultado y su fecha en salida/."""
+    n, hacer = {'mapa': ('mapa.pmtiles', hacer_mapa), 'rutas': ('rutas.tar', hacer_rutas)}[que]
     t = AQUI + '/trabajo'
     shutil.rmtree(t, ignore_errors=True); os.makedirs(t)
     version = descargar(paso)
-    for nombre, hacer in (('el mapa', hacer_mapa), ('las rutas', hacer_rutas)):  # de uno en uno: no hay memoria para los dos
-        paso(f'Preparando {nombre}')
-        hacer(AQUI + '/trabajo/espana.osm.pbf')
-        for sobra in ('tmp', 'tiles'):
-            shutil.rmtree(f'{t}/{sobra}', ignore_errors=True)
-    os.remove(AQUI + '/trabajo/espana.osm.pbf')
+    paso(f'Preparando: {que}'.replace(':', ''))
+    hacer(t + '/espana.osm.pbf')
     paso('Comprobando')
-    comprobar(t)
-    return repartir(version)
+    comprobar(n)
+    os.makedirs(AQUI + '/salida', exist_ok=True)
+    os.replace(f'{t}/{n}', f'{AQUI}/salida/{n}')
+    with open(f'{AQUI}/salida/{que}.fecha', 'w') as f:
+        f.write(version)
+    paso('Hecho')
+
+
+def juntar():
+    """Con las dos partes en trabajo/, deja en listo/ lo que se publica."""
+    fechas = []
+    for que in ('mapa', 'rutas'):
+        with open(f'{AQUI}/trabajo/{que}.fecha') as f:
+            fechas.append(f.read())
+    print(repartir(min(fechas)))
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['version']:
-        print(version_nueva())
-    else:
-        antes = ['']
-
-        def decir(p):
-            if p.split(':')[0] != antes[0]:
-                antes[0] = p.split(':')[0]
-                print(datetime.datetime.now().strftime('%H:%M:%S'), antes[0], f"(libres {shutil.disk_usage(AQUI).free / 1e9:.0f} GB)", flush=True)
-        print(preparar(decir))
+    try:
+        juntar() if sys.argv[1] == 'juntar' else preparar(sys.argv[1])
+    except Exception as e:
+        # Así el motivo se ve en la página de la tarea.
+        texto = f'{type(e).__name__}: {e}'.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+        print('::error::' + texto[:60] + ' … ' + texto[-3500:], flush=True)
+        raise

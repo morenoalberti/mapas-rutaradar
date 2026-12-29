@@ -10,6 +10,9 @@ permissions:
 concurrency: mapas
 jobs:
   preparar:
+    strategy:
+      matrix:
+        que: [mapa, rutas]
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
@@ -18,18 +21,28 @@ jobs:
         with: {python-version: '3.12'}
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '21'}
-      - name: Sitio en el disco
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h . ; free -g ; nproc
       - name: Programas
         run: |
+          df -h . ; free -g ; nproc
           pip install pyvalhalla==3.9.3
           curl -fsSL -o planetiler.jar https://github.com/onthegomap/planetiler/releases/download/v0.12.0/planetiler.jar
           echo 'ac28bc89eeca0067519fcb98996a6b4ed662e1c0cd3afdb2952e7174c19f6352  planetiler.jar' | sha256sum -c
           curl -fsSL -o fuentes/default_speeds.json https://raw.githubusercontent.com/OpenStreetMapSpeeds/schema/c9c6872d5ec656f5d290944b44eb1a103ed539fa/default_speeds.json
       - name: Preparar
-        run: python preparar.py
+        run: python preparar.py ${{ matrix.que }}
+      - uses: actions/upload-artifact@v4
+        with: {name: '${{ matrix.que }}', path: salida/, retention-days: 1, compression-level: 0}
+  publicar:
+    needs: preparar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/download-artifact@v4
+        with: {path: trabajo, merge-multiple: true}
+      - name: Juntar
+        run: pip install pyvalhalla==3.9.3 && python preparar.py juntar
       - name: Publicar
         env:
           GH_TOKEN: ${{ github.token }}
