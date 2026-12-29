@@ -1,0 +1,52 @@
+name: Mapas
+on:
+  schedule:
+    - cron: '20 3 3 * *'  # el día 3 de cada mes
+  workflow_dispatch:
+  push:
+    paths: ['preparar.py', 'probar_rutas.py', 'fuentes/**', '.github/workflows/mapas.yml']
+permissions:
+  contents: write
+concurrency: mapas
+jobs:
+  preparar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21'}
+      - name: Sitio en el disco
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h . ; free -g ; nproc
+      - name: Programas
+        run: |
+          pip install pyvalhalla==3.9.3
+          curl -fsSL -o planetiler.jar https://github.com/onthegomap/planetiler/releases/download/v0.12.0/planetiler.jar
+          echo 'ac28bc89eeca0067519fcb98996a6b4ed662e1c0cd3afdb2952e7174c19f6352  planetiler.jar' | sha256sum -c
+          curl -fsSL -o fuentes/default_speeds.json https://raw.githubusercontent.com/OpenStreetMapSpeeds/schema/c9c6872d5ec656f5d290944b44eb1a103ed539fa/default_speeds.json
+      - name: Preparar
+        run: python preparar.py
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(python -c "import json; print(json.load(open('listo/estado.json'))['version'])")
+          TAG="$V-$GITHUB_RUN_ID"
+          gh release create "$TAG" --draft --title "Mapas del $V" --notes "España peninsular. Datos © colaboradores de OpenStreetMap (ODbL)." --target "$GITHUB_SHA"
+          gh release upload "$TAG" listo/*
+          gh release edit "$TAG" --draft=false --latest
+          # Se guardan los dos últimos.
+          gh release list --limit 50 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[2:][].tagName' | while read -r t; do gh release delete "$t" --yes --cleanup-tag; done
+      - name: Apuntar la fecha
+        # GitHub apaga las tareas programadas de los proyectos sin cambios en 60 días.
+        run: |
+          date -u +%F > ultima.txt
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add ultima.txt
+          git commit -m 'Mapas actualizados' || exit 0
+          git pull --rebase && git push
