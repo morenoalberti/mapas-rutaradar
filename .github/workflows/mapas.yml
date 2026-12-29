@@ -36,6 +36,7 @@ jobs:
         run: |
           V=$(python -c "import json; print(json.load(open('listo/estado.json'))['version'])")
           TAG="$V-$GITHUB_RUN_ID"
+          python -c "import json,sys; e=json.load(open('listo/estado.json')); e['etiqueta']=sys.argv[1]; json.dump(e,open('listo/estado.json','w'))" "$TAG"
           gh release create "$TAG" --draft --title "Mapas del $V" --notes "España peninsular. Datos © colaboradores de OpenStreetMap (ODbL)." --target "$GITHUB_SHA"
           gh release upload "$TAG" listo/*
           gh release edit "$TAG" --draft=false --latest
